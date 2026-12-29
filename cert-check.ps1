@@ -144,7 +144,9 @@ function Get-IosStores([string[]]$Versions) {
 function Get-IosRuleProblems($Cert) {
     $x = $Cert.X509
     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($x)
-    if ($rsa -and $rsa.KeySize -lt 2048) { "RSA key is $($rsa.KeySize) bits, at least 2048 needed" }
+    # Not KeySize: PowerShell cannot read that property on Linux.
+    $bits = if ($rsa) { $rsa.ExportParameters($false).Modulus.Length * 8 }
+    if ($rsa -and $bits -lt 2048) { "RSA key is $bits bits, at least 2048 needed" }
     if ($x.SignatureAlgorithm.FriendlyName -match 'sha1|md5') { "weak signature $($x.SignatureAlgorithm.FriendlyName)" }
     if (-not ($x.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' })) { 'no Subject Alternative Name' }
     $start = $x.NotBefore.ToUniversalTime()

@@ -5,8 +5,8 @@ URL'yi verirsiniz; script sunucunun gönderdiği sertifikaları alır ve her sü
 
 ## Gerekenler
 
-- Windows PowerShell 5.1 veya PowerShell 7
-- `openssl` (Git for Windows ile birlikte gelir)
+- Windows: PowerShell 5.1 veya 7 ve Git for Windows (`openssl` onunla gelir)
+- macOS ve Linux: PowerShell 7 ve OpenSSL 3
 - Kök listelerini güncellemek için: Python 3 ve git
 
 ## Kullanım
