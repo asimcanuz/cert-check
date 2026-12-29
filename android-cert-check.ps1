@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Url,
     [string[]]$Certificate,
-    [ValidateSet(7, 8, 9, 10, 11, 12, 13, 14, 15, 16)][int[]]$Android = @(7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+    [int[]]$Android
 )
-& "$PSScriptRoot\cert-check.ps1" -Url $Url -Certificate $Certificate -Android $Android
+& "$PSScriptRoot/cert-check.ps1" -Url $Url -Only Android -Certificate $Certificate -Android $Android
 exit $LASTEXITCODE

@@ -32,7 +32,7 @@ param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Url,
     [Parameter(Position = 1)][ValidateSet('Android', 'iOS')][string]$Only,
     [string[]]$Certificate,
-    [ValidateSet(7, 8, 9, 10, 11, 12, 13, 14, 15, 16)][int[]]$Android,
+    [int[]]$Android,
     [ValidateSet('12', '13', '14', '15', '16', '17', '18', '26', 'latest')][string[]]$iOS
 )
 
@@ -41,7 +41,14 @@ if (($Only -eq 'iOS' -and $Android) -or ($Only -eq 'Android' -and $iOS)) {
     exit 2
 }
 if (-not $Android -and -not $iOS) {
-    if ($Only -ne 'iOS') { $Android = 7..16 }
+    if ($Only -ne 'iOS') {
+        # Every list in roots, so a new Android version needs no change here.
+        $Android = Get-ChildItem "$PSScriptRoot/roots/android-*.pem" | ForEach-Object { [int]($_.BaseName -replace '^android-', '') }
+        if (-not $Android) {
+            Write-Host 'ERROR: no Android root lists. Create them with: python update-android-roots.py' -ForegroundColor Red
+            exit 2
+        }
+    }
     if ($Only -ne 'Android') { $iOS = '12', '13', '14', '15', '16', '17', '18', '26', 'latest' }
 }
 
@@ -52,12 +59,14 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('cert-check-' + [guid]::NewGuid().T
 $pemPattern = '(?s)-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----'
 
 function Find-OpenSsl {
-    $cmd = Get-Command openssl.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmd) { return $cmd.Source }
-    foreach ($p in "$env:ProgramFiles\Git\mingw64\bin\openssl.exe", "$env:ProgramFiles\Git\usr\bin\openssl.exe") {
-        if (Test-Path $p) { return $p }
+    # macOS ships LibreSSL as 'openssl', which lacks the options used here, so the version is checked.
+    $candidates = @(Get-Command openssl -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    $candidates += '/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/local/opt/openssl@3/bin/openssl'
+    $candidates += "$env:ProgramFiles/Git/mingw64/bin/openssl.exe", "$env:ProgramFiles/Git/usr/bin/openssl.exe"
+    foreach ($p in $candidates) {
+        if ((Test-Path $p) -and "$(& $p version 2>$null)" -match '^OpenSSL ([3-9]|\d\d)\.') { return $p }
     }
-    throw 'openssl.exe not found. Install Git for Windows or add openssl to PATH.'
+    throw 'OpenSSL 3 or later not found. Windows: install Git for Windows. macOS: brew install openssl@3. Linux: install the openssl package.'
 }
 
 function Get-Target([string]$Text) {
@@ -115,24 +124,10 @@ function Get-ServerCerts($Target) {
     $found | ForEach-Object { ConvertTo-Cert $_.Value }
 }
 
-function Update-RootStores([int[]]$Versions) {
-    $missing = @($Versions | Where-Object { -not (Test-Path "$rootsDir\android-$_.pem") })
-    if (-not $missing) { return }
-    Write-Host "Downloading AOSP root lists: Android $($missing -join ', ') (only once)"
-    New-Item -ItemType Directory -Force $rootsDir | Out-Null
-    $curlArgs = @('-sSf', '-Z', '--retry', '2', '--max-time', '60')
-    foreach ($v in $missing) {
-        $curlArgs += '-o', "$tmp\$v.tar.gz", "https://android.googlesource.com/platform/system/ca-certificates/+archive/refs/tags/android-$v.0.0_r1/files.tar.gz"
-    }
-    & "$env:SystemRoot\System32\curl.exe" @curlArgs
-    foreach ($v in $missing) {
-        if (-not (Test-Path "$tmp\$v.tar.gz")) { throw "Could not download the Android $v root list" }
-        New-Item -ItemType Directory "$tmp\$v" | Out-Null
-        & "$env:SystemRoot\System32\tar.exe" -xzf "$tmp\$v.tar.gz" -C "$tmp\$v"
-        $pems = @(Get-ChildItem "$tmp\$v" -File | ForEach-Object { [regex]::Matches([IO.File]::ReadAllText($_.FullName), $pemPattern) } | ForEach-Object Value)
-        # AOSP lists have well over 100 roots; fewer means a broken download, so don't keep it.
-        if ($pems.Count -lt 100) { throw "The Android $v root list looks incomplete ($($pems.Count) roots)" }
-        [IO.File]::WriteAllText("$rootsDir\android-$v.pem", ($pems -join "`n") + "`n")
+function Get-AndroidStores([int[]]$Versions) {
+    foreach ($v in $Versions | Sort-Object -Unique) {
+        if (-not (Test-Path "$rootsDir/android-$v.pem")) { throw "roots/android-$v.pem is missing. Create it with: python update-android-roots.py" }
+        [pscustomobject]@{ Name = "Android $v"; File = "$rootsDir/android-$v.pem" }
     }
 }
 
@@ -140,8 +135,8 @@ function Update-RootStores([int[]]$Versions) {
 function Get-IosStores([string[]]$Versions) {
     foreach ($v in '12', '13', '13.4', '14', '14.2', '15', '15.1', '16', '16.5', '17', '17.4', '18', '26', 'latest') {
         if (($v -split '\.')[0] -notin $Versions) { continue }
-        if (-not (Test-Path "$rootsDir\ios-$v.pem")) { throw "roots\ios-$v.pem is missing. Create it with: python update-ios-roots.py" }
-        $v
+        if (-not (Test-Path "$rootsDir/ios-$v.pem")) { throw "roots/ios-$v.pem is missing. Create it with: python update-ios-roots.py" }
+        [pscustomobject]@{ Name = "iOS $v"; File = "$rootsDir/ios-$v.pem" }
     }
 }
 
@@ -182,9 +177,9 @@ try {
     $leaf = if ($chain[0].IsCa) { $chain | Where-Object { -not $_.IsCa } | Select-Object -First 1 } else { $chain[0] }
     if (-not $leaf) { $leaf = $chain[0] }
     $others = @($chain | Where-Object { $_ -ne $leaf })
-    if ($Android) { Update-RootStores $Android }
-    $stores = @($Android | Where-Object { $_ } | Sort-Object -Unique | ForEach-Object { [pscustomobject]@{ Name = "Android $_"; File = "$rootsDir\android-$_.pem" } })
-    if ($iOS) { $stores += Get-IosStores $iOS | ForEach-Object { [pscustomobject]@{ Name = "iOS $_"; File = "$rootsDir\ios-$_.pem" } } }
+    $stores = @()
+    if ($Android) { $stores += Get-AndroidStores $Android }
+    if ($iOS) { $stores += Get-IosStores $iOS }
 
     Write-Host "`n$($target.Peer) - $($chain.Count) certificate(s), $source"
     $n = 0
@@ -193,18 +188,18 @@ try {
         Write-Host ("  {0}. {1}`n     issued by {2}, expires {3:yyyy-MM-dd} UTC" -f $n, $c.Name, $c.Issuer, $c.Expires.ToUniversalTime())
     }
 
-    [IO.File]::WriteAllText("$tmp\leaf.pem", $leaf.Pem)
+    [IO.File]::WriteAllText("$tmp/leaf.pem", $leaf.Pem)
     $verify = @('verify', '-no-CApath', '-no-CAstore', '-show_chain', '-purpose', 'sslserver')
     $verify += if ($target.IsIp) { '-verify_ip', $target.Name } else { '-verify_hostname', $target.Name }
     if ($others) {
-        [IO.File]::WriteAllText("$tmp\others.pem", -join $others.Pem)
-        $verify += '-untrusted', "$tmp\others.pem"
+        [IO.File]::WriteAllText("$tmp/others.pem", -join $others.Pem)
+        $verify += '-untrusted', "$tmp/others.pem"
     }
 
     Write-Host ''
     $failed = @()
     foreach ($v in $stores) {
-        $out = @(& $openssl @verify -CAfile $v.File "$tmp\leaf.pem" 2>&1 | ForEach-Object { "$_" })
+        $out = @(& $openssl @verify -CAfile $v.File "$tmp/leaf.pem" 2>&1 | ForEach-Object { "$_" })
         if ($LASTEXITCODE -eq 0) {
             $root = ($out | Where-Object { $_ -match '^depth=' } | Select-Object -Last 1) -replace '^.*(CN|OU) ?= ?', ''
             Write-Host ('  {0,-11} OK      root: {1}' -f $v.Name, $root) -ForegroundColor Green
