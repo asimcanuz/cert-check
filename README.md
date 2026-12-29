@@ -6,7 +6,7 @@ URL'yi verirsiniz; script sunucunun gönderdiği sertifikaları alır ve her sü
 ## Gerekenler
 
 - Windows: PowerShell 5.1 veya 7 ve Git for Windows (`openssl` onunla gelir)
-- macOS ve Linux: PowerShell 7 ve OpenSSL 3
+- macOS ve Linux: sistemdeki `openssl` yeterlidir, PowerShell gerekmez
 - Kök listelerini güncellemek için: Python 3 ve git
 
 ## Kullanım
@@ -27,6 +27,14 @@ Sertifikayı sunucuya yüklemeden önce dosyadan denemek için:
 ```
 
 Dosyada yalnızca ara ve kök sertifikalar varsa sunucu sertifikası siteden alınır.
+
+macOS ve Linux'ta aynı kontroller:
+
+```sh
+sh cert-check.sh https://example.com ios
+sh cert-check.sh https://example.com --android 9,13
+sh cert-check.sh https://example.com --certificate fullchain.pem
+```
 
 ## Sonuçlar
 
